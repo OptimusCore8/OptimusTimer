@@ -56,7 +56,6 @@ always_ff @(posedge clk or posedge rst) begin
         prescaler<=prescaler+1;
     end
 end
-
 always_comb begin
     case(cs)
         4'h0: tick=1'b0;//stopped
@@ -73,5 +72,157 @@ always_comb begin
         default: tick=1'b0;
     endcase
 end
+//Wave form Generation Logic
+logic upcount;
+always_ff @(posedge clk or posedge rst) begin
+    if (rst == 1'b1) begin
+        timcnt0   <= 8'h0;
+        timctrl00 <= 8'h0;
+        timctrl01 <= 8'h0;
+        timflag0  <= 8'h0;
+        ocr0a     <= 8'h0;
+        ocr0b     <= 8'h0;
+        timcap0   <= 8'h0;
+        upcount   <= 1'b1;
+        oc0a      <= 1'b0;
+        oc0b      <= 1'b0;
+    end else begin
+        case (wgm)
+            3'h0: begin // Normal Mode
+                if (tick == 1'b1) begin
+                    timcnt0 <= timcnt0 + 8'd1;
+                    if (timcnt0 == 8'hFF) begin
+                        timflag0[0] <= 1'b1; // Overflow Flag
+                    end
+                    if (timcnt0== ocr0a) timflag0[1] <= 1'b1; // Compare Match A Flag
+                    if (timcnt0== ocr0b) timflag0[2] <= 1'b1; // Compare Match B Flag
+                    // Channel A (Non-PWM mode)
+                    case (timctrl00[7:6])
+                        2'b00: oc0a <= 1'b0;
+                        2'b01: if (timcnt0 == ocr0a) oc0a <= ~oc0a; // Toggle on match
+                        2'b10: if (timcnt0 == ocr0a) oc0a <= 1'b0;  // Clear on match
+                        2'b11: if (timcnt0 == ocr0a) oc0a <= 1'b1;  // Set on match
+                    endcase
 
+                    // Channel B (Non-PWM mode)
+                    case (timctrl00[5:4])
+                        2'b00: oc0b <= 1'b0;
+                        2'b01: if (timcnt0 == ocr0b) oc0b <= ~oc0b; // Toggle on match
+                        2'b10: if (timcnt0 == ocr0b) oc0b <= 1'b0;  // Clear on match
+                        2'b11: if (timcnt0 == ocr0b) oc0b <= 1'b1;  // Set on match
+                    endcase
+                end
+            end
+            3'h1: begin // PWM Phase Correct (TOP = 255)
+                if (tick == 1'b1) begin
+                    if (upcount == 1'b1) begin
+                        if (timcnt0 == 8'hFF) begin
+                            upcount <= 1'b0;
+                            timcnt0 <= 8'hFE;
+                        end 
+                        else begin
+                            timcnt0 <= timcnt0 + 8'd1;
+                        end
+                    end 
+                    else begin
+                        if (timcnt0 == 8'h00) begin
+                            upcount     <= 1'b1;
+                            timcnt0     <= 8'h01;
+                            timflag0[0] <= 1'b1; // TOV0 sets at BOTTOM in Phase Correct
+                        end 
+                        else begin
+                            timcnt0 <= timcnt0 - 8'd1;
+                        end
+                    end
 
+                    if (timcnt0 == ocr0a) timflag0[1] <= 1'b1;
+                    if (timcnt0 == ocr0b) timflag0[2] <= 1'b1;
+
+                    // Channel A (COM0A1:0 = timctrl00[7:6])
+                    case (timctrl00[7:6])
+                        2'b00: oc0a <= 1'b0;
+                        2'b01: if (timcnt0 == ocr0a) oc0a <= ~oc0a;
+                        2'b10: if (timcnt0 == ocr0a) oc0a <= ~upcount;
+                        2'b11: if (timcnt0 == ocr0a) oc0a <= upcount;
+                    endcase
+
+                    // Channel B (COM0B1:0 = timctrl00[5:4])
+                    case (timctrl00[5:4])
+                        2'b00: oc0b <= 1'b0;
+                        2'b01: oc0b <= 1'b0;
+                        2'b10: if (timcnt0 == ocr0b) oc0b <= ~upcount;
+                        2'b11: if (timcnt0 == ocr0b) oc0b <= upcount;
+                    endcase
+                end
+            end
+            3'h2: begin // CTC Mode (WGM = 010, TOP = OCR0A)
+                if (tick == 1'b1) begin
+                    if (timcnt0 == ocr0a) begin
+                        timcnt0     <= 8'h00;
+                        timflag0[1] <= 1'b1; // Compare Match A Flag
+                    end else begin
+                        timcnt0     <= timcnt0 + 8'd1;
+                    end
+
+                    if (timcnt0 == 8'hFF) timflag0[0] <= 1'b1; // Overflow Flag
+                    if (timcnt0 == ocr0b) timflag0[2] <= 1'b1; // Compare Match B Flag
+
+                    // Channel A (Non-PWM mode)
+                    case (timctrl00[7:6])
+                        2'b00: oc0a <= 1'b0;
+                        2'b01: if (timcnt0 == ocr0a) oc0a <= ~oc0a; // Toggle on match
+                        2'b10: if (timcnt0 == ocr0a) oc0a <= 1'b0;  // Clear on match
+                        2'b11: if (timcnt0 == ocr0a) oc0a <= 1'b1;  // Set on match
+                    endcase
+
+                    // Channel B (Non-PWM mode)
+                    case (timctrl00[5:4])
+                        2'b00: oc0b <= 1'b0;
+                        2'b01: if (timcnt0 == ocr0b) oc0b <= ~oc0b; // Toggle on match
+                        2'b10: if (timcnt0 == ocr0b) oc0b <= 1'b0;  // Clear on match
+                        2'b11: if (timcnt0 == ocr0b) oc0b <= 1'b1;  // Set on match
+                    endcase
+                end
+            end
+            3'h3: begin // FAST PWM (WGM = 011, TOP = 255)
+                if (tick == 1'b1) begin
+                    timcnt0 <= timcnt0 + 8'd1;
+                    if (timcnt0 == 8'hFF) begin
+                        timflag0[0] <= 1'b1; // TOV0 sets at TOP (0xFF)
+                    end
+
+                    if (timcnt0 == ocr0a) timflag0[1] <= 1'b1;
+                    if (timcnt0 == ocr0b) timflag0[2] <= 1'b1;
+
+                    // Channel A (COM0A1:0 = timctrl00[7:6])
+                    case (timctrl00[7:6])
+                        2'b00: oc0a <= 1'b0;
+                        2'b01: oc0a <= 1'b0; // Disconnected when TOP = 0xFF
+                        2'b10: begin
+                            if (timcnt0 == ocr0a)      oc0a <= 1'b0; // Clear on compare match
+                            if (timcnt0 == 8'hFF)      oc0a <= 1'b1; // Set at BOTTOM (wrap to 0)
+                        end
+                        2'b11: begin
+                            if (timcnt0 == ocr0a)      oc0a <= 1'b1; // Set on compare match
+                            if (timcnt0 == 8'hFF)      oc0a <= 1'b0; // Clear at BOTTOM (wrap to 0)
+                        end
+                    endcase
+
+                    // Channel B (COM0B1:0 = timctrl00[5:4])
+                    case (timctrl00[5:4])
+                        2'b00: oc0b <= 1'b0;
+                        2'b01: oc0b <= 1'b0; // Reserved
+                        2'b10: begin
+                            if (timcnt0 == ocr0b)      oc0b <= 1'b0; // Clear on compare match
+                            if (timcnt0 == 8'hFF)      oc0b <= 1'b1; // Set at BOTTOM (wrap to 0)
+                        end
+                        2'b11: begin
+                            if (timcnt0 == ocr0b)      oc0b <= 1'b1; // Set on compare match
+                            if (timcnt0 == 8'hFF)      oc0b <= 1'b0; // Clear at BOTTOM (wrap to 0)
+                        end
+                    endcase
+                end
+            end
+        endcase
+    end
+end
