@@ -73,3 +73,5 @@ always_comb begin
         default: tick=1'b0;
     endcase
 end
+
+
