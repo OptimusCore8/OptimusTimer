@@ -74,6 +74,7 @@ always_comb begin
 end
 //Wave form Generation Logic
 logic upcount;
+logic incap_sync0,incap_sync1,incap_prev;
 always_ff @(posedge clk or posedge rst) begin
     if (rst == 1'b1) begin
         timcnt0   <= 8'h0;
@@ -86,7 +87,11 @@ always_ff @(posedge clk or posedge rst) begin
         upcount   <= 1'b1;
         oc0a      <= 1'b0;
         oc0b      <= 1'b0;
-    end else begin
+        incap_sync0 <= 1'b0;
+        incap_sync1 <= 1'b0;
+        incap_prev  <= 1'b0;
+    end 
+    else begin
         case (wgm)
             3'h0: begin // Normal Mode
                 if (tick == 1'b1) begin
@@ -141,7 +146,7 @@ always_ff @(posedge clk or posedge rst) begin
                     // Channel A (COM0A1:0 = timctrl00[7:6])
                     case (timctrl00[7:6])
                         2'b00: oc0a <= 1'b0;
-                        2'b01: if (timcnt0 == ocr0a) oc0a <= ~oc0a;
+                        2'b01: oc0a <= 1'b0; // Reserved
                         2'b10: if (timcnt0 == ocr0a) oc0a <= ~upcount;
                         2'b11: if (timcnt0 == ocr0a) oc0a <= upcount;
                     endcase
@@ -223,6 +228,158 @@ always_ff @(posedge clk or posedge rst) begin
                     endcase
                 end
             end
+            3'h5: begin // PWM Phase Correct (TOP = OCR0A)
+                if (tick == 1'b1) begin
+                    if (upcount == 1'b1) begin
+                        if (timcnt0 == ocr0a) begin
+                            upcount <= 1'b0;
+                            timcnt0 <= timcnt0 - 8'd1;
+                        end 
+                        else begin
+                            timcnt0 <= timcnt0 + 8'd1;
+                        end
+                    end 
+                    else begin
+                        if (timcnt0 == 8'h00) begin
+                            upcount     <= 1'b1;
+                            timcnt0     <= 8'h01;
+                            timflag0[0] <= 1'b1; // TOV0 sets at BOTTOM in Phase Correct
+                        end 
+                        else begin
+                            timcnt0 <= timcnt0 - 8'd1;
+                        end
+                    end
+
+                    if (timcnt0 == ocr0a) timflag0[1] <= 1'b1;
+                    if (timcnt0 == ocr0b) timflag0[2] <= 1'b1;
+
+                    // Channel A (COM0A1:0 = timctrl00[7:6])
+                    case (timctrl00[7:6])
+                        2'b00: oc0a <= 1'b0;
+                        2'b01: if (timcnt0 == ocr0a) oc0a <= ~oc0a; // Toggle on match
+                        2'b10: if (timcnt0 == ocr0a) oc0a <= ~upcount;
+                        2'b11: if (timcnt0 == ocr0a) oc0a <= upcount;
+                    endcase
+
+                    // Channel B (COM0B1:0 = timctrl00[5:4])
+                    case (timctrl00[5:4])
+                        2'b00: oc0b <= 1'b0;
+                        2'b01: oc0b <= 1'b0; // Reserved
+                        2'b10: if (timcnt0 == ocr0b) oc0b <= ~upcount;
+                        2'b11: if (timcnt0 == ocr0b) oc0b <= upcount;
+                    endcase
+                end
+            end
+            3'h7: begin // FAST PWM (WGM = 111, TOP = OCR0A)
+                if (tick == 1'b1) begin
+                    timcnt0 <= timcnt0 + 8'd1;
+                    if (timcnt0 == ocr0a) begin
+                        timcnt0     <= 8'h00;
+                        timflag0[0] <= 1'b1; // TOV0 sets at TOP (OCR0A)
+                        timflag0[1] <= 1'b1; // Compare Match A Flag
+                    end
+
+                    if (timcnt0 == ocr0b) timflag0[2] <= 1'b1; // Compare Match B Flag
+
+                    // Channel A (COM0A1:0 = timctrl00[7:6])
+                    case (timctrl00[7:6])
+                        2'b00: oc0a <= 1'b0;
+                        2'b01: if (timcnt0 == ocr0a) oc0a <= ~oc0a; // Toggle on match
+                        2'b10: begin
+                            if (timcnt0 == ocr0a)      oc0a <= 1'b0;
+                        end
+                        2'b11: begin
+                            if (timcnt0 == ocr0a)      oc0a <= 1'b1;
+                        end
+                    endcase
+
+                    // Channel B (COM0B1:0 = timctrl00[5:4])
+                    case (timctrl00[5:4])
+                        2'b00: oc0b <= 1'b0;
+                        2'b01: oc0b <= 1'b0; // Reserved
+                        2'b10: begin
+                            if (timcnt0 == ocr0b)      oc0b <= 1'b0; // Clear on compare match
+                            if (timcnt0 == ocr0a)      oc0b <= 1'b1; // Set at BOTTOM (wrap to 0)
+                        end
+                        2'b11: begin
+                            if (timcnt0 == ocr0b)      oc0b <= 1'b1; // Set on compare match
+                            if (timcnt0 == ocr0a)      oc0b <= 1'b0; // Clear at BOTTOM (wrap to 0)
+                        end
+                    endcase
+                end
+            end            
+            3'h6: begin // Special Dual-Edge 12-Bit Input Capture Mode
+                incap_sync0 <= incap;
+                incap_sync1 <= incap_sync0;
+                incap_prev  <= incap_sync1;
+
+                // Free-running counter & 4-bit nibble overflow trackers
+                if (tick == 1'b1) begin
+                    timcnt0 <= timcnt0 + 8'd1;
+                    if (timcnt0 == 8'hFF) begin
+                        timflag0[0] <= 1'b1; // Standard TOV0 flag
+                        if (timflag0[7] == 1'b0) timcap0[3:0] <= timcap0[3:0] + 4'd1;
+                        if (timflag0[6] == 1'b0) timcap0[7:4] <= timcap0[7:4] + 4'd1;
+                    end
+                end
+
+                // Rising Edge Capture -> OCR0A & TIMCAP0[3:0]
+                if ((incap_sync1 == ~incap_prev) && incap_sync1 && timctrl01[4] && ~timflag0[7]) begin
+                    ocr0a<= timcnt0;
+                    timflag0[7]<= 1'b1;
+                end
+
+                // Falling Edge Capture -> OCR0B & TIMCAP0[7:4]
+                if ((incap_sync1 == ~incap_prev) && ~incap_sync1 && timctrl01[5] && ~timflag0[6]) begin
+                    ocr0b<= timcnt0;
+                    timflag0[6]<= 1'b1;
+                end
+            end
+            default: begin
+                // Reserved WGM modes, do nothing
+            end
         endcase
+        if (we==1'b1) begin
+            case(addr)
+                TIMCTRL00: timctrl00 <= wdata;
+                TIMCTRL01: begin
+                    timctrl01[5:0] <= wdata[5:0];
+                    if (wdata[7] && (wgm == 3'h0 || wgm == 3'h2)) begin
+                        case (timctrl00[7:6])
+                            2'b01: oc0a <= ~oc0a;
+                            2'b10: oc0a <= 1'b0;
+                            2'b11: oc0a <= 1'b1;
+                            default: ;
+                        endcase
+                    end
+                    if (wdata[6] && (wgm == 3'h0 || wgm == 3'h2)) begin
+                        case (timctrl00[5:4])
+                            2'b01: oc0b <= ~oc0b;
+                            2'b10: oc0b <= 1'b0;
+                            2'b11: oc0b <= 1'b1;
+                            default: ;
+                        endcase
+                    end
+                end
+                TIMFLAG0:timflag0<= timflag0 & ~wdata; // Clear flags on write
+                TIMCNT0:timcnt0 <= wdata;
+                OCR0A: if (wgm != 3'h6) ocr0a<= wdata;
+                OCR0B: if (wgm != 3'h6) ocr0b<= wdata;
+                TIMCAP0:if (wgm != 3'h6) timcap0<= wdata; // Read-only, ignore writes
+            endcase
+        end
     end
 end
+always_comb begin
+    case (addr)
+        TIMCTRL00:rdata = timctrl00;
+        TIMCTRL01:rdata = timctrl01;
+        TIMFLAG0:rdata = timflag0;
+        TIMCNT0:rdata = timcnt0;
+        OCR0A: rdata = ocr0a;
+        OCR0B: rdata = ocr0b;
+        TIMCAP0:rdata = timcap0;
+        default:rdata = 8'h00;
+    endcase
+end
+endmodule
