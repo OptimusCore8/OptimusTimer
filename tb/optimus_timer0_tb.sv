@@ -73,7 +73,7 @@ module tb;
         incap = 0;
 
         $dumpfile("timer0.vcd");
-        $dumpvars(1, tb);
+        $dumpvars(0, tb);
 
         // ============================================================
         // TEST 1: Normal Mode (WGM=0) + Overflow (TOV0) + W1C Clear
