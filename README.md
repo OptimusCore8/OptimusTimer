@@ -25,11 +25,11 @@ Key Features
 
 Architecture Overview
 
-![OptimusTimer Architecture Overview](docs/architecture.png)
+![OptimusTimer Architecture Overview](docs/architecture.jpg)
 
 Repository Structure
 
-![OptimusTimer Repository Structure](docs/repository.png)
+![OptimusTimer Repository Structure](docs/repository.jpg)
 
 
 Simulation & Verification
@@ -50,7 +50,7 @@ surfer timer0.vcd
 Use code with caution.
 
 Waveform Preview
-![OptimusTimer Repository Overview](docs/waveform.png)
+![OptimusTimer Repository Overview](docs/waveform.jpg)
 
 Documentation
 
